@@ -1,4 +1,25 @@
-aiogram>=3.13,<4
-aiosqlite>=0.20
-PyYAML>=6.0
-python-dotenv>=1.0
+# Версии закреплены: с более свежими aiogram/pydantic бот не запускается
+# на Python 3.11 (Debian 12) — TypeError: unhashable type: 'FailFast'.
+# Обновлять осознанно: поднять версии, проверить запуск локально, потом пушить.
+aiogram==3.31.0
+aiosqlite==0.22.1
+PyYAML==6.0.3
+python-dotenv==1.2.4
+# зависимости aiogram
+aiofiles==25.1.0
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+annotated-types==0.8.0
+attrs==26.1.0
+certifi==2026.10.23
+frozenlist==1.8.0
+idna==3.20
+magic-filter==1.0.12
+multidict==7.2.1
+propcache==0.5.4
+pydantic==2.13.5
+pydantic_core==2.46.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+yarl==1.25.1
