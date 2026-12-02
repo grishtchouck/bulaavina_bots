@@ -128,7 +128,7 @@ screens:
     - - text: а что внутри
         goto: program
   examples:
-    photo: media/winter_examples.jpg
+    photo: media/winter_examples_v2.jpg
     text: |
       на прошлых марафонах для вдохновения я давала творческие задания и вы только посмотрите, какие красивые кадры присылали их участницы 🤍
 
