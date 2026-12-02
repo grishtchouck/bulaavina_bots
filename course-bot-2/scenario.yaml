@@ -47,7 +47,7 @@ tariffs:
     paid_content: Участие в зимнем контент-марафоне Как искусство
 screens:
   welcome:
-    photo: media/winter_start_v2.jpg
+    photo: media/light_start.jpg
     text: |
       привет, это Алина! 🤍
 
@@ -69,7 +69,7 @@ screens:
     - - text: подробнее про утренник
         goto: info
   info:
-    photo: media/winter_info_v2.jpg
+    photo: media/light_info.jpg
     text: |
       <b>что тебя ждёт эти 7 дней? ❄️</b>
 
@@ -91,12 +91,7 @@ screens:
       - text: занять местечко
         pay: marathon
   program:
-    photos:
-    - media/program_1_syomka.jpg
-    - media/program_2_idei.jpg
-    - media/program_3_referensy.jpg
-    - media/program_4_obrabotka.jpg
-    - media/program_5_rekvizit.jpg
+    photo: media/light_program.jpg
     text: |
       <b>как устроен наш утренник? ☃️</b>
 
@@ -135,7 +130,7 @@ screens:
     - - text: как проходит утренник?
         goto: program
   examples:
-    photo: media/winter_examples_v2.jpg
+    photo: media/light_gallery.jpg
     text: |
       только посмотри, какую красоту создавали участницы прошлых марафонов! 🤍
 
@@ -149,6 +144,7 @@ screens:
     - - text: почитать отзывы
         goto: reviews
   reviews:
+    photo: media/light_reviews.jpg
     text: |
       а вот что говорят сами участницы 🤍
 
