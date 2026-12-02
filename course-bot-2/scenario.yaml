@@ -92,8 +92,6 @@ screens:
     buttons:
     - - text: а что внутри
         goto: program
-    - - text: примеры работ
-        goto: examples
     - &pay
       - text: занять местечко
         pay: marathon
@@ -115,9 +113,11 @@ screens:
 
       все уроки и материалы будут собраны в отдельном чате, а доступ к ним останется у тебя навсегда!
     buttons:
-    - *pay
     - - text: частые вопросы
         goto: faq
+    - - text: примеры работ
+        goto: examples
+    - *pay
   faq:
     photo: media/winter_faq.jpg
     text: |
@@ -147,8 +147,6 @@ screens:
       на картинке только некоторые – остальные можно посмотреть в отдельном боте @bulaavina_gallery
     buttons:
     - *pay
-    - - text: а что внутри
-        goto: program
   paid:
     photo: media/paid.jpg
     text: |
