@@ -83,6 +83,7 @@ screens:
     - - text: примеры работ
         goto: examples
   program:
+    photo: media/winter_program.jpg
     text: |
       <b>что будет внутри контент-марафона?</b>
 
