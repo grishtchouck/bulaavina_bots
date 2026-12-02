@@ -9,7 +9,7 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandObject, CommandStart
 from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, FSInputFile, InlineKeyboardButton,
-                           InlineKeyboardMarkup, Message)
+                           InlineKeyboardMarkup, InputMediaPhoto, Message)
 
 from . import prodamus
 from .config import Config
@@ -80,6 +80,31 @@ async def _send_photo(bot: Bot, sc: Scenario, chat_id: int, photo: str, **kw):
     return msg
 
 
+async def _send_album(bot: Bot, sc: Scenario, chat_id: int, photos: list[str]):
+    """Альбом из картинок; после первой отправки шлём по file_id (быстро)."""
+    keys, media = [], []
+    for ph in photos:
+        local = sc.media_path(ph)
+        key = f"{local}:{local.stat().st_mtime_ns}" if local else None
+        keys.append(key)
+        if key and key in _file_ids:
+            media.append(InputMediaPhoto(media=_file_ids[key]))
+        else:
+            media.append(InputMediaPhoto(media=FSInputFile(local) if local else ph))
+    try:
+        msgs = await bot.send_media_group(chat_id, media)
+    except TelegramBadRequest:
+        # устаревший file_id — отправляем файлы заново
+        for k in keys:
+            _file_ids.pop(k, None)
+        media = [InputMediaPhoto(media=FSInputFile(sc.media_path(ph)) if sc.media_path(ph) else ph)
+                 for ph in photos]
+        msgs = await bot.send_media_group(chat_id, media)
+    for k, m in zip(keys, msgs):
+        if k and m.photo:
+            _file_ids[k] = m.photo[-1].file_id
+
+
 async def show(bot: Bot, db: DB, sc: Scenario, chat_id: int, user_id: int, first_name: str,
                screen: str, edit: Message | None = None):
     cats = await db.categories(user_id)
@@ -92,14 +117,17 @@ async def show(bot: Bot, db: DB, sc: Scenario, chat_id: int, user_id: int, first
         await db.remove_categories(user_id, r.remove)
 
     # try to edit the previous text message in place (smoother navigation)
-    if edit and not r.photo and edit.text is not None:
+    if edit and not r.photo and not r.photos and edit.text is not None:
         try:
             await edit.edit_text(r.text, reply_markup=r.keyboard, disable_web_page_preview=True)
             return
         except TelegramBadRequest as e:
             if "not modified" in str(e):
                 return
-    if r.photo:
+    if r.photos:
+        await _send_album(bot, sc, chat_id, r.photos)
+        await bot.send_message(chat_id, r.text, reply_markup=r.keyboard, disable_web_page_preview=True)
+    elif r.photo:
         await _send_photo(bot, sc, chat_id, r.photo, caption=r.text, reply_markup=r.keyboard)
     else:
         await bot.send_message(chat_id, r.text, reply_markup=r.keyboard, disable_web_page_preview=True)

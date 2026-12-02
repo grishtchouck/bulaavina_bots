@@ -35,6 +35,7 @@ class Rendered:
     text: str
     photo: str | None
     keyboard: InlineKeyboardMarkup | None
+    photos: list[str] = field(default_factory=list)  # альбом: картинки, потом текст с кнопками
     add: list[str] = field(default_factory=list)
     remove: list[str] = field(default_factory=list)
 
@@ -110,6 +111,18 @@ class Scenario:
             if re.search(r"&(?!(amp|lt|gt|quot|#\d+);)", raw):
                 errors.append(f"screens.{name}: символ & нужно писать как &amp;")
             plain = re.sub(r"<[^>]+>", "", raw).strip()
+            photos = s.get("photos")
+            if photos is not None:
+                if s.get("photo"):
+                    errors.append(f"screens.{name}: укажите либо photo, либо photos")
+                if not isinstance(photos, list) or not 2 <= len(photos) <= 10:
+                    errors.append(f"screens.{name}: photos — список из 2–10 картинок")
+                    photos = []
+                for ph in photos:
+                    if not ph.startswith(("http://", "https://")) and "/" in ph \
+                            and not (self.base_dir / ph).is_file():
+                        errors.append(f"screens.{name}: файл картинки «{ph}» не найден")
+            # у альбома текст идёт отдельным сообщением, поэтому лимит обычный
             limit = CAPTION_LIMIT if s.get("photo") else TEXT_LIMIT
             if len(plain) > limit:
                 errors.append(f"screens.{name}: текст {len(plain)} символов, лимит {limit}"
@@ -178,6 +191,7 @@ class Scenario:
             name=name,
             text=text.strip(),
             photo=s.get("photo"),
+            photos=list(s.get("photos") or []),
             keyboard=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None,
             add=list(on_enter.get("add") or []),
             remove=list(on_enter.get("remove") or []),
