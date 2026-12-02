@@ -147,7 +147,16 @@ screens:
     buttons:
     - *pay
     - - text: почитать отзывы
-        url: https://t.me/like_art_feedback
+        goto: reviews
+  reviews:
+    text: |
+      а вот что говорят сами участницы 🤍
+
+      для меня самое ценное – видеть, как вы вдохновляетесь, пробуете новое, находите свой стиль и с удовольствием создаёте контент
+
+      я собрала ваши впечатления и отзывы с прошлых марафонов — почитать их можно на @like_art_feedback
+    buttons:
+    - *pay
   paid:
     photo: media/paid.jpg
     text: |
