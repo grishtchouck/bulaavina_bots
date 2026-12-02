@@ -110,7 +110,7 @@ screens:
     buttons:
     - - text: частые вопросы
         goto: faq
-    - - text: галерея и отзывы
+    - - text: как прошли прошлые марафоны?
         goto: examples
     - *pay
   faq:
@@ -130,7 +130,7 @@ screens:
       Но у нас будет чатик, куда можно отправлять задания и получать комментарии от других участниц
     buttons:
     - *pay
-    - - text: а что внутри
+    - - text: как проходит утренник?
         goto: program
   examples:
     photo: media/winter_examples_v2.jpg
