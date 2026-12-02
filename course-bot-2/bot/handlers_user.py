@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import html
 import logging
 import secrets
@@ -17,6 +19,27 @@ from .scenario import Rendered, Scenario
 log = logging.getLogger(__name__)
 router = Router(name="user")
 router.message.filter(F.chat.type == "private")
+
+# Прямой переход к оплате: кнопка «pay» ведёт на PUBLIC_URL/pay/<тариф>/<user_id>/<подпись>,
+# сервер бота создаёт заказ и сразу перенаправляет на форму Prodamus (webhook.py).
+_pay_cfg: Config | None = None
+
+
+def configure_payments(cfg: Config):
+    global _pay_cfg
+    _pay_cfg = cfg
+
+
+def pay_signature(cfg: Config, tid: str, uid: int) -> str:
+    return hmac.new(cfg.bot_token.encode(), f"pay:{tid}:{uid}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def direct_pay_url(tid: str, uid: int) -> str | None:
+    cfg = _pay_cfg
+    if not (cfg and cfg.prodamus_url and cfg.public_url):
+        return None  # оплата не настроена — кнопка работает по-старому и покажет предупреждение
+    return f"{cfg.public_url}/pay/{tid}/{uid}/{pay_signature(cfg, tid, uid)}"
+
 
 # local file path → Telegram file_id (after the first upload we resend by id, it's instant)
 _file_ids: dict[str, str] = {}
@@ -60,7 +83,8 @@ async def _send_photo(bot: Bot, sc: Scenario, chat_id: int, photo: str, **kw):
 async def show(bot: Bot, db: DB, sc: Scenario, chat_id: int, user_id: int, first_name: str,
                screen: str, edit: Message | None = None):
     cats = await db.categories(user_id)
-    r: Rendered = sc.render(screen, cats, first_name)
+    r: Rendered = sc.render(screen, cats, first_name,
+                            pay_url=lambda tid: direct_pay_url(tid, user_id))
     await db.log_event(user_id, r.name)  # for /funnel
     if r.add:
         await db.add_categories(user_id, r.add)
@@ -128,17 +152,17 @@ async def cb_pay(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario, cfg: Config)
     await send_payment_link(cq.message, cq.from_user, tid, bot, db, sc, cfg)
 
 
-async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config):
+async def create_payment_link(uid: int, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config) -> str:
+    """Создаёт заказ и возвращает ссылку на форму Prodamus."""
     tariff = sc.tariffs[tid]
-    await db.upsert_user(u.id, u.username, u.first_name)
-    await db.log_event(u.id, "pay_click")
-    order_id = f"{u.id}-{int(time.time())}-{secrets.token_hex(3)}"
-    await db.create_payment(order_id, u.id, tid, float(tariff["price"]))
+    await db.log_event(uid, "pay_click")
+    order_id = f"{uid}-{int(time.time())}-{secrets.token_hex(3)}"
+    await db.create_payment(order_id, uid, tid, float(tariff["price"]))
     me = await bot.me()
-    link = prodamus.payment_link(
+    return prodamus.payment_link(
         base_url=cfg.prodamus_url,
         order_id=order_id,
-        user_id=u.id,
+        user_id=uid,
         title=tariff["title"],
         price=tariff["price"],
         notify_url=f"{cfg.public_url}/prodamus/webhook",
@@ -147,6 +171,13 @@ async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Sce
         sign_link=cfg.prodamus_sign_links,
         paid_content=tariff.get("paid_content", ""),
     )
+
+
+async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config):
+    """Ссылка отдельным сообщением — для /testpay и для старых кнопок."""
+    tariff = sc.tariffs[tid]
+    await db.upsert_user(u.id, u.username, u.first_name)
+    link = await create_payment_link(u.id, tid, bot, db, sc, cfg)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Перейти к оплате", url=link)]])
     price_str = f"{tariff['price']:,}".replace(",", " ")
     await msg.answer(

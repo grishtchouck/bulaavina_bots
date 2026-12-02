@@ -138,7 +138,9 @@ class Scenario:
         if errors:
             raise ScenarioError("\n".join(errors))
 
-    def render(self, name: str, cats: set[str], first_name: str = "") -> Rendered:
+    def render(self, name: str, cats: set[str], first_name: str = "",
+               pay_url=None) -> Rendered:
+        """pay_url(tariff_id) -> str | None: если задан, кнопка оплаты сразу открывает ссылку."""
         # follow if/else redirects (with loop protection)
         seen = set()
         while True:
@@ -161,7 +163,11 @@ class Scenario:
                 if "url" in b:
                     btns.append(InlineKeyboardButton(text=b["text"], url=b["url"]))
                 elif "pay" in b:
-                    btns.append(InlineKeyboardButton(text=b["text"], callback_data=f"p:{b['pay']}"))
+                    url = pay_url(b["pay"]) if pay_url else None
+                    if url:
+                        btns.append(InlineKeyboardButton(text=b["text"], url=url))
+                    else:
+                        btns.append(InlineKeyboardButton(text=b["text"], callback_data=f"p:{b['pay']}"))
                 else:
                     btns.append(InlineKeyboardButton(text=b["text"], callback_data=f"g:{b['goto']}"))
             if btns:

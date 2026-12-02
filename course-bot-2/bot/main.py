@@ -11,7 +11,7 @@ from .db import DB
 from .handlers_admin import make_router
 from .handlers_support import make_router as make_support_router
 from .reminders import reminder_loop
-from .handlers_user import router as user_router, set_commands
+from .handlers_user import configure_payments, router as user_router, set_commands
 from .scenario import Scenario
 from .webhook import make_app
 
@@ -20,6 +20,7 @@ async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load()
     sc = Scenario(cfg.scenario_path)
+    configure_payments(cfg)
     db = DB(cfg.db_path)
     await db.connect()
 
