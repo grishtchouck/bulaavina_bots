@@ -64,7 +64,7 @@ screens:
     - - text: хочу на утренник
         goto: info
   info:
-    photo: media/winter_welcome.jpg
+    photo: media/winter_info.jpg
     text: |
       <b>что ты получишь за 7 дней?</b>
 
