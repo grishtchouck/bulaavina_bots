@@ -26,6 +26,8 @@ class Config:
     web_host: str
     web_port: int
     support_chat_id: int | None = None  # куда пересылать вопросы; пусто → админам в личку
+    # куда переслать уведомление Prodamus, если заказ не из этого бота (несколько ботов на одной форме)
+    prodamus_forward_to: tuple[str, ...] = ()
 
 
 def load() -> Config:
@@ -41,4 +43,5 @@ def load() -> Config:
         web_host=os.getenv("WEB_HOST", "0.0.0.0"),
         web_port=int(os.getenv("WEB_PORT", "8080")),
         support_chat_id=int(os.getenv("SUPPORT_CHAT_ID")) if os.getenv("SUPPORT_CHAT_ID") else None,
+        prodamus_forward_to=tuple(u.strip() for u in os.getenv("PRODAMUS_FORWARD_TO", "").split(",") if u.strip()),
     )

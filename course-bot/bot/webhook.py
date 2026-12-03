@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 
 from . import prodamus
 from .config import Config
@@ -26,7 +26,26 @@ async def mark_paid_manually(order_id: str) -> str:
 
 
 def make_app(bot: Bot, db: DB, sc: Scenario, cfg: Config) -> web.Application:
+    async def forward(request: web.Request, raw: bytes, order_num) -> bool:
+        """Заказ не наш — пересылаем уведомление как есть другим ботам на той же форме Prodamus.
+        Подпись (заголовок Sign) сохраняется, каждый бот проверяет её сам."""
+        if request.headers.get("X-Bot-Forwarded") or not cfg.prodamus_forward_to:
+            return False
+        headers = {"Content-Type": request.headers.get("Content-Type", "application/x-www-form-urlencoded"),
+                   "Sign": request.headers.get("Sign", ""), "X-Bot-Forwarded": "1"}
+        delivered = False
+        async with ClientSession(timeout=ClientTimeout(total=15)) as s:
+            for url in cfg.prodamus_forward_to:
+                try:
+                    async with s.post(url, data=raw, headers=headers) as r:
+                        log.info("Prodamus: order %s forwarded to %s → %s", order_num, url, r.status)
+                        delivered = delivered or r.status == 200
+                except Exception:
+                    log.exception("Prodamus: could not forward order %s to %s", order_num, url)
+        return delivered
+
     async def prodamus_webhook(request: web.Request):
+        raw = await request.read()
         form = await request.post()
         flat = {k: v for k, v in form.items() if isinstance(v, str)}
         data = prodamus.unflatten(flat)
@@ -45,6 +64,8 @@ def make_app(bot: Bot, db: DB, sc: Scenario, cfg: Config) -> web.Application:
                 if order:
                     break
         if not order:
+            if await forward(request, raw, data.get("order_num")):
+                return web.Response(text="success")
             log.error("Prodamus: order not found, payload=%s", flat)
             return web.Response(text="success")  # 200, чтобы Prodamus не ретраил бесконечно
 
