@@ -1,22 +1,22 @@
 """Исправить или удалить уже отправленную рассылку.
 
-Бот не хранит номера отправленных сообщений, поэтому скрипт ищет рассылку в каждом чате:
-  1. отправляет беззвучное служебное сообщение «·» и сразу его удаляет — так узнаём
-     текущий номер сообщения в чате;
-  2. смотрит несколько предыдущих сообщений (пересылает их админу, чтобы прочитать,
-     и сразу удаляет пересланное);
-  3. если сообщение отправлено ботом и содержит фразу --match — правит или удаляет его.
-Чужие сообщения (написанные пользователем) скрипт не трогает: у бота нет на это прав,
-а сообщения без фразы --match пропускаются.
+Бот не хранит номера отправленных сообщений, поэтому скрипт их находит. Номера сообщений
+у бота сквозные для всех чатов, а рассылка уходила по возрастанию ID пользователей,
+поэтому её сообщения идут почти подряд:
+  1. узнаём текущий последний номер (служебное «·» админу, сразу удаляется);
+  2. находим рассылку в чате админа, перебирая номера назад;
+  3. от неё идём по пользователям вперёд и назад, проверяя ближайшие номера.
+Чтобы прочитать сообщение, скрипт пересылает его админу и сразу удаляет пересланное.
+Правит/удаляет только сообщения бота, в которых есть фраза --match.
 
-Запуск (из /opt/bulaavina_bots):
-  # сначала проверка на 5 пользователях — ничего не меняет, только ищет
-  course-bot-2/.venv/bin/python tools/fix_broadcast.py course-bot-2 --match "фраза из рассылки" --limit 5
+Запуск (на сервере, из /opt/bulaavina_bots):
+  # сначала пробный прогон — только ищет и говорит, сколько нашёл
+  course-bot-2/.venv/bin/python tools/fix_broadcast.py course-bot-2 --match "фраза из рассылки"
 
-  # заменить текст на новый (файл в HTML: <b>, <i>, <a href="">)
+  # заменить текст (файл в HTML: <b>, <i>, <a href="">)
   course-bot-2/.venv/bin/python tools/fix_broadcast.py course-bot-2 --match "фраза" --edit new.txt --go
 
-  # удалить рассылку у всех (Telegram разрешает только в течение 48 часов)
+  # удалить у всех (Telegram разрешает в течение 48 часов)
   course-bot-2/.venv/bin/python tools/fix_broadcast.py course-bot-2 --match "фраза" --delete --go
 """
 import argparse
@@ -51,38 +51,41 @@ def norm(t: str) -> str:
     return " ".join(t.lower().replace("ё", "е").split())
 
 
-async def find_broadcast(bot: Bot, me_id: int, admin: int, uid: int, match: str, lookback: int,
-                         debug: bool = False):
-    """→ (message_id, is_caption) или None; 'blocked' если пользователь заблокировал бота."""
+async def try_forward(bot: Bot, admin: int, uid: int, mid: int):
     try:
-        probe = await call(bot.send_message, uid, "·", disable_notification=True)
-    except TelegramForbiddenError:
-        return "blocked"
-    except TelegramBadRequest:
+        fwd = await call(bot.forward_message, admin, uid, mid, disable_notification=True)
+    except (TelegramBadRequest, TelegramForbiddenError):
         return None
-    await quiet_delete(bot, uid, probe.message_id)
-    for k in range(1, lookback + 1):
-        mid = probe.message_id - k
+    await quiet_delete(bot, admin, fwd.message_id)
+    return fwd
+
+
+def matches(fwd, me_id: int, match: str):
+    """→ True/False (это рассылка; подпись или текст) или None, если не она."""
+    sender = getattr(fwd.forward_origin, "sender_user", None)
+    if not sender or sender.id != me_id:
+        return None
+    if norm(match) in norm(fwd.text or fwd.caption or ""):
+        return fwd.text is None
+    return None
+
+
+async def scan(bot: Bot, me_id: int, admin: int, uid: int, match: str, mids, debug=False):
+    """Ищет рассылку в чате uid среди номеров mids. → (mid, is_caption) или None.
+    Номера сообщений у бота сквозные для всех чатов, поэтому пересылка удаётся
+    только для номеров, которые относятся к чату uid."""
+    for mid in mids:
         if mid <= 0:
             break
-        try:
-            fwd = await call(bot.forward_message, admin, uid, mid, disable_notification=True)
-        except (TelegramBadRequest, TelegramForbiddenError) as e:
+        fwd = await try_forward(bot, admin, uid, mid)
+        if fwd is not None:
+            r = matches(fwd, me_id, match)
             if debug:
-                print(f"    #{mid}: не прочитать ({getattr(e, 'message', e)})")
-            continue  # удалённое/служебное сообщение
-        await quiet_delete(bot, admin, fwd.message_id)
-        origin = fwd.forward_origin
-        sender = getattr(origin, "sender_user", None)
-        content = fwd.text or fwd.caption or ""
-        if debug:
-            who = "бот" if sender and sender.id == me_id else "пользователь"
-            kind = "текст" if fwd.text is not None else "подпись" if fwd.caption is not None else "без текста"
-            print(f"    #{mid}: {who}, {kind}: {content[:70]!r}")
-        if not sender or sender.id != me_id:
-            continue  # не наше сообщение
-        if norm(match) in norm(content):
-            return mid, fwd.text is None
+                print(f"    #{mid} в чате {uid}: {'РАССЫЛКА' if r is not None else 'другое'}: "
+                      f"{(fwd.text or fwd.caption or '')[:60]!r}")
+            if r is not None:
+                return mid, r
+        await asyncio.sleep(0.03)
     return None
 
 
@@ -94,8 +97,8 @@ async def main():
     g.add_argument("--edit", metavar="FILE", help="файл с новым текстом (HTML)")
     g.add_argument("--delete", action="store_true", help="удалить рассылку")
     ap.add_argument("--go", action="store_true", help="на самом деле менять (без него — только поиск)")
-    ap.add_argument("--limit", type=int, default=0, help="обработать только первых N пользователей")
-    ap.add_argument("--lookback", type=int, default=4, help="сколько последних сообщений смотреть в чате")
+    ap.add_argument("--window", type=int, default=40, help="насколько далеко искать следующее сообщение рассылки")
+    ap.add_argument("--maxback", type=int, default=5000, help="на сколько сообщений назад искать первое")
     ap.add_argument("--debug", action="store_true", help="показать, какие сообщения видны в каждом чате")
     a = ap.parse_args()
 
@@ -106,8 +109,6 @@ async def main():
         raise SystemExit("В .env нет ADMIN_IDS — некуда пересылать сообщения для проверки")
     db_path = env.get("DB_PATH") or str(root / "bot.db")
     ids = [r[0] for r in sqlite3.connect(db_path).execute("SELECT id FROM users WHERE blocked=0 ORDER BY id")]
-    if a.limit:
-        ids = ids[:a.limit]
     new_text = Path(a.edit).read_text(encoding="utf-8").strip() if a.edit else None
     action = "удаляю" if a.delete else "правлю" if a.edit else "только ищу"
     if (a.delete or a.edit) and not a.go:
@@ -116,39 +117,73 @@ async def main():
 
     bot = Bot(env["BOT_TOKEN"], default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     me = await bot.me()
-    found = done = blocked = missing = errors = 0
+    admin = admins[0]
+    results: dict[int, tuple[int, bool]] = {}
     try:
-        for i, uid in enumerate(ids, 1):
-            if a.debug:
-                print(f"  пользователь {uid}:")
-            res = await find_broadcast(bot, me.id, admins[0], uid, a.match, a.lookback, a.debug)
-            if res == "blocked":
-                blocked += 1
-            elif res is None:
-                missing += 1
-            else:
-                found += 1
-                mid, is_caption = res
-                if a.go and (a.delete or a.edit):
-                    try:
-                        if a.delete:
-                            await call(bot.delete_message, uid, mid)
-                        elif is_caption:
-                            await call(bot.edit_message_caption, chat_id=uid, message_id=mid, caption=new_text)
-                        else:
-                            await call(bot.edit_message_text, text=new_text, chat_id=uid, message_id=mid,
-                                       disable_web_page_preview=True)
-                        done += 1
-                    except TelegramBadRequest as e:
-                        errors += 1
-                        print(f"  {uid}: не получилось — {e.message}")
-            if i % 50 == 0:
-                print(f"…{i}/{len(ids)}: найдено {found}, изменено {done}")
-            await asyncio.sleep(0.1)
+        # 1. текущий последний номер сообщения бота
+        probe = await call(bot.send_message, admin, "·", disable_notification=True)
+        top = probe.message_id
+        await quiet_delete(bot, admin, top)
+        print(f"Последний номер сообщения: {top}. Ищу рассылку, может занять пару минут…")
+
+        # 2. опорная точка: рассылка в чате админа (или первых пользователей)
+        anchor = None
+        for cand in [admin] + [u for u in ids if u != admin][:3]:
+            res = await scan(bot, me.id, admin, cand, a.match, range(top - 1, top - 1 - a.maxback, -1), a.debug)
+            if res:
+                anchor = (cand, res)
+                break
+        if not anchor:
+            raise SystemExit("Рассылку не нашёл ни у админа, ни у первых пользователей. "
+                             "Проверьте фразу --match или увеличьте --maxback.")
+        a_uid, a_res = anchor
+        results[a_uid] = a_res
+        print(f"Нашёл рассылку у {a_uid}: сообщение #{a_res[0]}")
+
+        # 3. рассылка шла по возрастанию ID пользователей → идём от опорной точки в обе стороны
+        all_ids = sorted(set(ids) | {a_uid})
+        pos = all_ids.index(a_uid)
+        ptr = a_res[0]
+        for n, uid in enumerate(all_ids[pos + 1:], 1):
+            res = await scan(bot, me.id, admin, uid, a.match, range(ptr + 1, ptr + 1 + a.window), a.debug)
+            if res:
+                results[uid] = res
+                ptr = res[0]
+            if n % 50 == 0:
+                print(f"…вперёд {n}, найдено {len(results)}")
+        ptr = a_res[0]
+        for n, uid in enumerate(reversed(all_ids[:pos]), 1):
+            res = await scan(bot, me.id, admin, uid, a.match, range(ptr - 1, ptr - 1 - a.window, -1), a.debug)
+            if res:
+                results[uid] = res
+                ptr = res[0]
+            if n % 50 == 0:
+                print(f"…назад {n}, найдено {len(results)}")
+        print(f"Нашёл рассылку в {len(results)} чатах.")
+
+        # 4. правим / удаляем
+        done = errors = 0
+        if a.go and (a.delete or a.edit):
+            for uid, (mid, is_caption) in results.items():
+                try:
+                    if a.delete:
+                        await call(bot.delete_message, uid, mid)
+                    elif is_caption:
+                        await call(bot.edit_message_caption, chat_id=uid, message_id=mid, caption=new_text)
+                    else:
+                        await call(bot.edit_message_text, text=new_text, chat_id=uid, message_id=mid,
+                                   disable_web_page_preview=True)
+                    done += 1
+                except (TelegramBadRequest, TelegramForbiddenError) as e:
+                    errors += 1
+                    print(f"  {uid}: не получилось — {getattr(e, 'message', e)}")
+                await asyncio.sleep(0.05)
     finally:
         await bot.session.close()
-    print(f"\nГотово. Найдено рассылку: {found}, изменено/удалено: {done}, ошибки: {errors}, "
-          f"не нашли в чате: {missing}, заблокировали бота: {blocked}")
+    if a.go and (a.delete or a.edit):
+        print(f"\nГотово. Изменено/удалено: {done}, ошибки: {errors}")
+    else:
+        print("\nЭто был пробный прогон. Добавьте --edit ФАЙЛ --go или --delete --go, чтобы применить.")
 
 
 if __name__ == "__main__":
