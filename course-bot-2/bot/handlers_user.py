@@ -164,6 +164,18 @@ async def cb_goto(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario):
     await show(bot, db, sc, cq.message.chat.id, u.id, u.first_name, screen, edit=cq.message)
 
 
+@router.callback_query(F.data.startswith("gn:"))
+async def cb_goto_new(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario):
+    """Кнопка из рассылки: экран открывается новым сообщением, рассылка остаётся как есть."""
+    screen = cq.data[3:]
+    await cq.answer()
+    if screen not in sc.screens:
+        screen = sc.start_screen
+    u = cq.from_user
+    await db.upsert_user(u.id, u.username, u.first_name)
+    await show(bot, db, sc, cq.message.chat.id, u.id, u.first_name, screen)
+
+
 @router.callback_query(F.data.startswith("p:"))
 async def cb_pay(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario, cfg: Config):
     tid = cq.data[2:]
