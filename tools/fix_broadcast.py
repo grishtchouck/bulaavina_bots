@@ -47,7 +47,12 @@ async def quiet_delete(bot: Bot, chat_id: int, message_id: int):
         pass
 
 
-async def find_broadcast(bot: Bot, me_id: int, admin: int, uid: int, match: str, lookback: int):
+def norm(t: str) -> str:
+    return " ".join(t.lower().replace("ё", "е").split())
+
+
+async def find_broadcast(bot: Bot, me_id: int, admin: int, uid: int, match: str, lookback: int,
+                         debug: bool = False):
     """→ (message_id, is_caption) или None; 'blocked' если пользователь заблокировал бота."""
     try:
         probe = await call(bot.send_message, uid, "·", disable_notification=True)
@@ -62,15 +67,21 @@ async def find_broadcast(bot: Bot, me_id: int, admin: int, uid: int, match: str,
             break
         try:
             fwd = await call(bot.forward_message, admin, uid, mid, disable_notification=True)
-        except (TelegramBadRequest, TelegramForbiddenError):
+        except (TelegramBadRequest, TelegramForbiddenError) as e:
+            if debug:
+                print(f"    #{mid}: не прочитать ({getattr(e, 'message', e)})")
             continue  # удалённое/служебное сообщение
         await quiet_delete(bot, admin, fwd.message_id)
         origin = fwd.forward_origin
         sender = getattr(origin, "sender_user", None)
+        content = fwd.text or fwd.caption or ""
+        if debug:
+            who = "бот" if sender and sender.id == me_id else "пользователь"
+            kind = "текст" if fwd.text is not None else "подпись" if fwd.caption is not None else "без текста"
+            print(f"    #{mid}: {who}, {kind}: {content[:70]!r}")
         if not sender or sender.id != me_id:
             continue  # не наше сообщение
-        content = fwd.text or fwd.caption or ""
-        if match.lower() in content.lower():
+        if norm(match) in norm(content):
             return mid, fwd.text is None
     return None
 
@@ -85,6 +96,7 @@ async def main():
     ap.add_argument("--go", action="store_true", help="на самом деле менять (без него — только поиск)")
     ap.add_argument("--limit", type=int, default=0, help="обработать только первых N пользователей")
     ap.add_argument("--lookback", type=int, default=4, help="сколько последних сообщений смотреть в чате")
+    ap.add_argument("--debug", action="store_true", help="показать, какие сообщения видны в каждом чате")
     a = ap.parse_args()
 
     root = Path(a.bot_dir).resolve()
@@ -107,7 +119,9 @@ async def main():
     found = done = blocked = missing = errors = 0
     try:
         for i, uid in enumerate(ids, 1):
-            res = await find_broadcast(bot, me.id, admins[0], uid, a.match, a.lookback)
+            if a.debug:
+                print(f"  пользователь {uid}:")
+            res = await find_broadcast(bot, me.id, admins[0], uid, a.match, a.lookback, a.debug)
             if res == "blocked":
                 blocked += 1
             elif res is None:
