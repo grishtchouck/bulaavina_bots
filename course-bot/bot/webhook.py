@@ -1,4 +1,5 @@
 """HTTP server that receives Prodamus payment notifications."""
+import hmac
 import html
 import json
 import logging
@@ -11,7 +12,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 from . import prodamus
 from .config import Config
 from .db import DB
-from .handlers_user import show
+from .handlers_user import create_payment_link, pay_signature, show
 from .scenario import Scenario
 
 log = logging.getLogger(__name__)
@@ -141,10 +142,28 @@ def make_app(bot: Bot, db: DB, sc: Scenario, cfg: Config) -> web.Application:
             lines.append("<i>тестовые оплаты в эти суммы не входят</i>")
         return "\n".join(lines)
 
+    async def pay_redirect(request: web.Request):
+        """Кнопка «занять местечко»: создаём заказ и сразу отправляем на форму Prodamus."""
+        tid = request.match_info["tid"]
+        try:
+            uid = int(request.match_info["uid"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        if not hmac.compare_digest(request.match_info["sig"], pay_signature(cfg, tid, uid)):
+            raise web.HTTPNotFound()
+        tariff = sc.tariffs.get(tid)
+        if not tariff or (tariff.get("admin_only") and uid not in cfg.admin_ids):
+            return web.Response(text="Тариф не найден", status=404)
+        if not (cfg.prodamus_url and cfg.public_url):
+            return web.Response(text="Оплата пока не настроена", status=503)
+        link = await create_payment_link(uid, tid, bot, db, sc, cfg)
+        raise web.HTTPFound(link)
+
     async def health(_):
         return web.Response(text="ok")
 
     app = web.Application()
     app.router.add_post("/prodamus/webhook", prodamus_webhook)
     app.router.add_get("/health", health)
+    app.router.add_get("/pay/{tid}/{uid}/{sig}", pay_redirect)
     return app

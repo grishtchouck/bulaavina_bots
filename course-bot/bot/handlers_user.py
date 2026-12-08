@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import html
 import logging
 import secrets
@@ -7,7 +9,7 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandObject, CommandStart
 from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, FSInputFile, InlineKeyboardButton,
-                           InlineKeyboardMarkup, Message)
+                           InlineKeyboardMarkup, InputMediaPhoto, Message)
 
 from . import prodamus
 from .config import Config
@@ -17,6 +19,27 @@ from .scenario import Rendered, Scenario
 log = logging.getLogger(__name__)
 router = Router(name="user")
 router.message.filter(F.chat.type == "private")
+
+# Прямой переход к оплате: кнопка «pay» ведёт на PUBLIC_URL/pay/<тариф>/<user_id>/<подпись>,
+# сервер бота создаёт заказ и сразу перенаправляет на форму Prodamus (webhook.py).
+_pay_cfg: Config | None = None
+
+
+def configure_payments(cfg: Config):
+    global _pay_cfg
+    _pay_cfg = cfg
+
+
+def pay_signature(cfg: Config, tid: str, uid: int) -> str:
+    return hmac.new(cfg.bot_token.encode(), f"pay:{tid}:{uid}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def direct_pay_url(tid: str, uid: int) -> str | None:
+    cfg = _pay_cfg
+    if not (cfg and cfg.prodamus_url and cfg.public_url):
+        return None  # оплата не настроена — кнопка работает по-старому и покажет предупреждение
+    return f"{cfg.public_url}/pay/{tid}/{uid}/{pay_signature(cfg, tid, uid)}"
+
 
 # local file path → Telegram file_id (after the first upload we resend by id, it's instant)
 _file_ids: dict[str, str] = {}
@@ -57,10 +80,36 @@ async def _send_photo(bot: Bot, sc: Scenario, chat_id: int, photo: str, **kw):
     return msg
 
 
+async def _send_album(bot: Bot, sc: Scenario, chat_id: int, photos: list[str]):
+    """Альбом из картинок; после первой отправки шлём по file_id (быстро)."""
+    keys, media = [], []
+    for ph in photos:
+        local = sc.media_path(ph)
+        key = f"{local}:{local.stat().st_mtime_ns}" if local else None
+        keys.append(key)
+        if key and key in _file_ids:
+            media.append(InputMediaPhoto(media=_file_ids[key]))
+        else:
+            media.append(InputMediaPhoto(media=FSInputFile(local) if local else ph))
+    try:
+        msgs = await bot.send_media_group(chat_id, media)
+    except TelegramBadRequest:
+        # устаревший file_id — отправляем файлы заново
+        for k in keys:
+            _file_ids.pop(k, None)
+        media = [InputMediaPhoto(media=FSInputFile(sc.media_path(ph)) if sc.media_path(ph) else ph)
+                 for ph in photos]
+        msgs = await bot.send_media_group(chat_id, media)
+    for k, m in zip(keys, msgs):
+        if k and m.photo:
+            _file_ids[k] = m.photo[-1].file_id
+
+
 async def show(bot: Bot, db: DB, sc: Scenario, chat_id: int, user_id: int, first_name: str,
                screen: str, edit: Message | None = None):
     cats = await db.categories(user_id)
-    r: Rendered = sc.render(screen, cats, first_name)
+    r: Rendered = sc.render(screen, cats, first_name,
+                            pay_url=lambda tid: direct_pay_url(tid, user_id))
     await db.log_event(user_id, r.name)  # for /funnel
     if r.add:
         await db.add_categories(user_id, r.add)
@@ -68,14 +117,17 @@ async def show(bot: Bot, db: DB, sc: Scenario, chat_id: int, user_id: int, first
         await db.remove_categories(user_id, r.remove)
 
     # try to edit the previous text message in place (smoother navigation)
-    if edit and not r.photo and edit.text is not None:
+    if edit and not r.photo and not r.photos and edit.text is not None:
         try:
             await edit.edit_text(r.text, reply_markup=r.keyboard, disable_web_page_preview=True)
             return
         except TelegramBadRequest as e:
             if "not modified" in str(e):
                 return
-    if r.photo:
+    if r.photos:
+        await _send_album(bot, sc, chat_id, r.photos)
+        await bot.send_message(chat_id, r.text, reply_markup=r.keyboard, disable_web_page_preview=True)
+    elif r.photo:
         await _send_photo(bot, sc, chat_id, r.photo, caption=r.text, reply_markup=r.keyboard)
     else:
         await bot.send_message(chat_id, r.text, reply_markup=r.keyboard, disable_web_page_preview=True)
@@ -112,6 +164,18 @@ async def cb_goto(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario):
     await show(bot, db, sc, cq.message.chat.id, u.id, u.first_name, screen, edit=cq.message)
 
 
+@router.callback_query(F.data.startswith("gn:"))
+async def cb_goto_new(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario):
+    """Кнопка из рассылки: экран открывается новым сообщением, рассылка остаётся как есть."""
+    screen = cq.data[3:]
+    await cq.answer()
+    if screen not in sc.screens:
+        screen = sc.start_screen
+    u = cq.from_user
+    await db.upsert_user(u.id, u.username, u.first_name)
+    await show(bot, db, sc, cq.message.chat.id, u.id, u.first_name, screen)
+
+
 @router.callback_query(F.data.startswith("p:"))
 async def cb_pay(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario, cfg: Config):
     tid = cq.data[2:]
@@ -128,17 +192,17 @@ async def cb_pay(cq: CallbackQuery, bot: Bot, db: DB, sc: Scenario, cfg: Config)
     await send_payment_link(cq.message, cq.from_user, tid, bot, db, sc, cfg)
 
 
-async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config):
+async def create_payment_link(uid: int, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config) -> str:
+    """Создаёт заказ и возвращает ссылку на форму Prodamus."""
     tariff = sc.tariffs[tid]
-    await db.upsert_user(u.id, u.username, u.first_name)
-    await db.log_event(u.id, "pay_click")
-    order_id = f"{u.id}-{int(time.time())}-{secrets.token_hex(3)}"
-    await db.create_payment(order_id, u.id, tid, float(tariff["price"]))
+    await db.log_event(uid, "pay_click")
+    order_id = f"{uid}-{int(time.time())}-{secrets.token_hex(3)}"
+    await db.create_payment(order_id, uid, tid, float(tariff["price"]))
     me = await bot.me()
-    link = prodamus.payment_link(
+    return prodamus.payment_link(
         base_url=cfg.prodamus_url,
         order_id=order_id,
-        user_id=u.id,
+        user_id=uid,
         title=tariff["title"],
         price=tariff["price"],
         notify_url=f"{cfg.public_url}/prodamus/webhook",
@@ -147,6 +211,13 @@ async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Sce
         sign_link=cfg.prodamus_sign_links,
         paid_content=tariff.get("paid_content", ""),
     )
+
+
+async def send_payment_link(msg: Message, u, tid: str, bot: Bot, db: DB, sc: Scenario, cfg: Config):
+    """Ссылка отдельным сообщением — для /testpay и для старых кнопок."""
+    tariff = sc.tariffs[tid]
+    await db.upsert_user(u.id, u.username, u.first_name)
+    link = await create_payment_link(u.id, tid, bot, db, sc, cfg)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Перейти к оплате", url=link)]])
     price_str = f"{tariff['price']:,}".replace(",", " ")
     await msg.answer(

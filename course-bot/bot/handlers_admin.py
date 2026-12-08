@@ -45,7 +45,57 @@ HELP = """<b>Админка</b>
 
 class Broadcast(StatesGroup):
     message = State()
+    button = State()
     confirm = State()
+
+
+def sale_tariff(sc: Scenario) -> str | None:
+    """Тариф для кнопки «занять местечко» в рассылке — первый не тестовый."""
+    return next((t for t, v in sc.tariffs.items() if not v.get("admin_only")), None)
+
+
+def parse_buttons(text: str, sc: Scenario) -> tuple[list[dict], str | None]:
+    """Строки «Текст кнопки | цель»: цель — ссылка, «оплата» или название экрана."""
+    buttons = []
+    for line in text.strip().splitlines():
+        if not line.strip():
+            continue
+        if "|" not in line:
+            return [], f"В строке «{line}» нет символа |"
+        label, target = (x.strip() for x in line.split("|", 1))
+        if not label or not target:
+            return [], f"В строке «{line}» пустой текст или цель"
+        if target.lower() in ("оплата", "pay"):
+            tid = sale_tariff(sc)
+            if not tid:
+                return [], "В сценарии нет тарифа для оплаты"
+            buttons.append({"text": label, "pay": tid})
+        elif target.startswith(("http://", "https://", "tg://")):
+            buttons.append({"text": label, "url": target})
+        elif target.startswith("@"):
+            buttons.append({"text": label, "url": f"https://t.me/{target[1:]}"})
+        elif target in sc.screens:
+            buttons.append({"text": label, "screen": target})
+        else:
+            return [], (f"Не понял цель «{target}». Нужна ссылка, «оплата» или экран: "
+                        + ", ".join(sc.screens))
+    return buttons, None
+
+
+def broadcast_markup(buttons: list[dict], uid: int) -> InlineKeyboardMarkup | None:
+    from .handlers_user import direct_pay_url
+    rows = []
+    for b in buttons or []:
+        if "pay" in b:
+            url = direct_pay_url(b["pay"], uid)
+            btn = (InlineKeyboardButton(text=b["text"], url=url) if url
+                   else InlineKeyboardButton(text=b["text"], callback_data=f"p:{b['pay']}"))
+        elif "screen" in b:
+            btn = InlineKeyboardButton(text=b["text"], callback_data=f"gn:{b['screen']}")
+        else:
+            btn = InlineKeyboardButton(text=b["text"], url=b["url"])
+        rows.append([btn])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
 def make_router(admin_ids: set[int]) -> Router:
@@ -268,17 +318,55 @@ def make_router(admin_ids: set[int]) -> Router:
             "с форматированием). /cancel — отмена.")
 
     @r.message(Broadcast.message)
-    async def bc_message(msg: Message, state: FSMContext):
+    async def bc_message(msg: Message, state: FSMContext, sc: Scenario):
+        await state.update_data(src_chat=msg.chat.id, src_msg=msg.message_id, buttons=[])
+        await state.set_state(Broadcast.button)
+        rows = []
+        if sale_tariff(sc):
+            rows.append([InlineKeyboardButton(text="💳 «занять местечко» → оплата", callback_data="bcb:pay")])
+        rows += [[InlineKeyboardButton(text="✏️ Своя кнопка", callback_data="bcb:custom")],
+                 [InlineKeyboardButton(text="Без кнопки", callback_data="bcb:none")],
+                 [InlineKeyboardButton(text="Отмена", callback_data="bc:cancel")]]
+        await msg.answer("Добавить кнопку под сообщением?",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+    async def bc_preview(target: Message, state: FSMContext, bot: Bot):
         data = await state.get_data()
-        await state.update_data(src_chat=msg.chat.id, src_msg=msg.message_id)
         await state.set_state(Broadcast.confirm)
-        await msg.answer("👆 Так увидят получатели.")
-        await msg.send_copy(msg.chat.id)
-        await msg.answer(
+        await target.answer("👆 Так увидят получатели:")
+        await bot.copy_message(target.chat.id, data["src_chat"], data["src_msg"],
+                               reply_markup=broadcast_markup(data.get("buttons"), target.chat.id))
+        await target.answer(
             f"Отправить <b>{len(data['ids'])}</b> пользователям ({data['label']})?",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="✅ Отправить", callback_data="bc:go"),
                 InlineKeyboardButton(text="Отмена", callback_data="bc:cancel")]]))
+
+    @r.callback_query(Broadcast.button, F.data.startswith("bcb:"))
+    async def bc_button_choice(cq: CallbackQuery, state: FSMContext, bot: Bot, sc: Scenario):
+        await cq.answer()
+        kind = cq.data[4:]
+        if kind == "custom":
+            await cq.message.edit_text(
+                "Пришлите кнопки, каждую с новой строки, в виде <code>Текст | куда</code>.\n"
+                "Куда: ссылка (https://… или @канал), <code>оплата</code> или экран бота: "
+                + ", ".join(f"<code>{html.escape(n)}</code>" for n in sc.screens)
+                + "\n\nНапример:\n<code>занять местечко | оплата</code>\n"
+                  "<code>подробнее | info</code>\n/cancel — отмена.")
+            return
+        if kind == "pay":
+            await state.update_data(buttons=[{"text": "занять местечко", "pay": sale_tariff(sc)}])
+        await cq.message.edit_reply_markup(reply_markup=None)
+        await bc_preview(cq.message, state, bot)
+
+    @r.message(Broadcast.button, F.text)
+    async def bc_button_text(msg: Message, state: FSMContext, bot: Bot, sc: Scenario):
+        buttons, err = parse_buttons(msg.text, sc)
+        if err:
+            await msg.answer(f"⚠️ {html.escape(err)}\nПопробуйте ещё раз или /cancel.")
+            return
+        await state.update_data(buttons=buttons)
+        await bc_preview(msg, state, bot)
 
     @r.callback_query(Broadcast.confirm, F.data == "bc:go")
     async def bc_go(cq: CallbackQuery, state: FSMContext, bot: Bot, db: DB):
@@ -295,7 +383,8 @@ async def run_broadcast(bot: Bot, db: DB, admin_id: int, data: dict):
     for i, uid in enumerate(data["ids"], 1):
         for _ in range(3):
             try:
-                await bot.copy_message(uid, data["src_chat"], data["src_msg"])
+                await bot.copy_message(uid, data["src_chat"], data["src_msg"],
+                                       reply_markup=broadcast_markup(data.get("buttons"), uid))
                 ok += 1
                 break
             except TelegramRetryAfter as e:

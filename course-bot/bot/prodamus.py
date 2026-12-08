@@ -94,4 +94,4 @@ def payment_link(*, base_url: str, order_id: str, user_id: int, title: str, pric
         data["paid_content"] = paid_content
     if sign_link and secret:
         data["signature"] = sign(data, secret)
-    return f"{base_url}/?{urlencode(_flatten(data))}"
+    return f"{base_url.rstrip('/')}/?{urlencode(_flatten(data))}"
