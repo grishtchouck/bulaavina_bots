@@ -18,7 +18,7 @@ from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButto
                            InlineKeyboardMarkup, Message)
 
 from .config import Config
-from .db import DB
+from .db import DB, NO_MAIL
 from .scenario import Scenario, ScenarioError
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,8 @@ HELP = """<b>Админка</b>
 /success — прислать себе экран, который покупатель видит после оплаты
 /paid &lt;номер заказа&gt; — провести оплату вручную, если уведомление от Prodamus не дошло (выдаёт доступ, шлёт «спасибо», учитывает в статистике)
 /pending — последние неоплаченные заказы
+/nomail &lt;id или @username&gt; — больше не присылать человеку рассылки и напоминания (/nomail без аргумента — список)
+/mail &lt;id или @username&gt; — снова присылать
 /funnel — воронка за 7 дней (/funnel 30 — за 30, /funnel 0 — за всё время)
 
 Вопросы: всё, что люди пишут боту, приходит сюда. Ответь на сообщение (свайп → «Ответить»), и ответ уйдёт человеку.
@@ -202,6 +204,35 @@ def make_router(admin_ids: set[int]) -> Router:
         await msg.answer({"ok": "✅ Оплата проведена: покупатель получил доступ и «спасибо».",
                           "already": "Этот заказ уже отмечен оплаченным.",
                           "not_found": "Такого заказа нет в базе бота. Проверь номер в /pending."}[res])
+
+    @r.message(Command("nomail"))
+    async def cmd_nomail(msg: Message, command: CommandObject, db: DB):
+        q = (command.args or "").strip()
+        if not q:
+            cur = await db.conn.execute(
+                "SELECT u.id, u.first_name, u.username FROM user_categories c JOIN users u ON u.id=c.user_id"
+                " WHERE c.category=? ORDER BY c.added_at DESC", (NO_MAIL,))
+            rows = await cur.fetchall()
+            if not rows:
+                return await msg.answer("Рассылки отключены ни у кого.\nФормат: /nomail 123456789 или /nomail @username")
+            lines = ["<b>Без рассылок:</b>"] + [
+                f"<code>{r_['id']}</code> {html.escape(r_['first_name'] or '')}"
+                + (f" @{html.escape(r_['username'])}" if r_["username"] else "") for r_ in rows]
+            return await msg.answer("\n".join(lines) + "\n\nВернуть: /mail &lt;id&gt;")
+        user = await db.find_user(q)
+        if not user:
+            return await msg.answer("Не нашёл такого пользователя в боте. Нужен ID или @username.")
+        await db.add_categories(user["id"], [NO_MAIL])
+        await msg.answer(f"🔕 {html.escape(user['first_name'] or str(user['id']))} больше не будет получать "
+                         "рассылки и напоминания. Вернуть: /mail " + str(user["id"]))
+
+    @r.message(Command("mail"))
+    async def cmd_mail(msg: Message, command: CommandObject, db: DB):
+        user = await db.find_user((command.args or "").strip()) if command.args else None
+        if not user:
+            return await msg.answer("Формат: /mail 123456789 или /mail @username")
+        await db.remove_categories(user["id"], [NO_MAIL])
+        await msg.answer(f"🔔 {html.escape(user['first_name'] or str(user['id']))} снова будет получать рассылки.")
 
     @r.message(Command("pending"))
     async def cmd_pending(msg: Message, db: DB, sc: Scenario):

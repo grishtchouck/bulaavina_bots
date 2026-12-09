@@ -6,7 +6,7 @@ import time
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError
 
-from .db import DB
+from .db import DB, NO_MAIL
 from .handlers_user import show
 from .scenario import Scenario
 
@@ -24,6 +24,8 @@ async def send_due(bot: Bot, db: DB, sc: Scenario) -> int:
     sent = 0
     for uid in due:
         await db.mark_reminded(uid)  # mark first: never send twice even if sending fails
+        if NO_MAIL in await db.categories(uid):
+            continue
         user = await db.get_user(uid)
         try:
             await show(bot, db, sc, uid, uid, user["first_name"] if user else "", rem["screen"])

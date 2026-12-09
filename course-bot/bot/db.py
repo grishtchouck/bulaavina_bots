@@ -1,5 +1,7 @@
 import time
 
+NO_MAIL = "no_mail"  # категория: не слать рассылки и напоминания
+
 import aiosqlite
 
 SCHEMA = """
@@ -117,9 +119,11 @@ class DB:
         await self.conn.commit()
 
     async def audience(self, any_of: list[str] | None = None, none_of: list[str] | None = None) -> list[int]:
-        """Active (not blocked) users filtered by categories. any_of=None → all."""
-        sql = "SELECT id FROM users u WHERE blocked=0"
-        args: list = []
+        """Active (not blocked) users filtered by categories. any_of=None → all.
+        Те, кому админ отключил рассылки (/nomail), не попадают никогда."""
+        sql = ("SELECT id FROM users u WHERE blocked=0 AND NOT EXISTS (SELECT 1 FROM user_categories c"
+               " WHERE c.user_id=u.id AND c.category=?)")
+        args: list = [NO_MAIL]
         if any_of:
             sql += f" AND EXISTS (SELECT 1 FROM user_categories c WHERE c.user_id=u.id" \
                    f" AND c.category IN ({','.join('?' * len(any_of))}))"
