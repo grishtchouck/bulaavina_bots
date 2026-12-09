@@ -74,6 +74,8 @@ screens:
         goto: reviews
     - - text: приобрести
         goto: buy
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   contents:
     photo: media/contents.jpg
     text: |
@@ -98,6 +100,8 @@ screens:
     - &id001
       - text: приобрести
         goto: buy
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   module1:
     photo: media/module1.jpg
     text: |
@@ -129,6 +133,8 @@ screens:
     - - text: ко второму модулю
         goto: module2
     - *id001
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   module2:
     photo: media/module2.jpg
     text: |
@@ -165,6 +171,8 @@ screens:
     - - text: к третьему модулю
         goto: module3
     - *id001
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   module3:
     photo: media/module3.jpg
     text: |
@@ -190,6 +198,8 @@ screens:
     - - text: к четвёртому модулю
         goto: module4
     - *id001
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   module4:
     photo: media/module4.jpg
     text: |
@@ -215,6 +225,8 @@ screens:
     - - text: отзывы
         goto: reviews
     - *id001
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   reviews:
     photo: media/reviews.jpg
     text: |
@@ -223,6 +235,8 @@ screens:
     - - text: все отзывы
         url: https://t.me/like_art_feedback
     - *id001
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   buy:
     photo: media/buy.jpg
     text: |
@@ -246,5 +260,5 @@ screens:
 
       ну а если ничего не поймала или есть еще вопросы – пиши в отдел заботы, мы обязательно поможем
     buttons:
-    - - text: написать в отдел заботы
+    - - text: отдел заботы
         url: https://t.me/bulaavina_care

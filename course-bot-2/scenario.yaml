@@ -72,6 +72,8 @@ screens:
     buttons:
     - - text: подробнее про шкатулку
         goto: info
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   info:
     photo: media/v4_info.jpg
     text: |
@@ -94,6 +96,8 @@ screens:
     - &pay
       - text: занять местечко
         pay: marathon
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   program:
     photo: media/v4_program.jpg
     text: |
@@ -114,6 +118,8 @@ screens:
     - - text: как прошли прошлые марафоны?
         goto: examples
     - *pay
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   faq:
     photo: media/v4_faq.jpg
     text: |
@@ -133,6 +139,8 @@ screens:
     - *pay
     - - text: как устроена шкатулка?
         goto: program
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   examples:
     photo: media/v3_gallery.jpg
     text: |
@@ -143,6 +151,8 @@ screens:
       – а <b>впечатления и отзывы</b> почитать можно на @like_art_feedback
     buttons:
     - *pay
+    - - text: отдел заботы
+        url: https://t.me/bulaavina_care
   paid:
     photo: media/v4_paid.jpg
     text: |
@@ -154,5 +164,5 @@ screens:
     buttons:
     - - text: открыть шкатулку
         url: https://t.me/+Mm83ncPAr6AzY2Zi
-    - - text: написать в отдел заботы
+    - - text: отдел заботы
         url: https://t.me/bulaavina_care
