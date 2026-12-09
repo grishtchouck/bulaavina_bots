@@ -100,6 +100,7 @@ async def main():
     ap.add_argument("--window", type=int, default=40, help="насколько далеко искать следующее сообщение рассылки")
     ap.add_argument("--maxback", type=int, default=5000, help="на сколько сообщений назад искать первое")
     ap.add_argument("--debug", action="store_true", help="показать, какие сообщения видны в каждом чате")
+    ap.add_argument("--user", type=int, help="разобраться с одним человеком: найти ВСЕ сообщения с фразой в его чате")
     a = ap.parse_args()
 
     root = Path(a.bot_dir).resolve()
@@ -125,6 +126,38 @@ async def main():
         top = probe.message_id
         await quiet_delete(bot, admin, top)
         print(f"Последний номер сообщения: {top}. Ищу рассылку, может занять пару минут…")
+
+        if a.user:
+            # точечный режим: перебираем все номера назад и собираем все совпадения в чате a.user
+            found = []
+            for n, mid in enumerate(range(top - 1, max(0, top - 1 - a.maxback), -1), 1):
+                fwd = await try_forward(bot, admin, a.user, mid)
+                if fwd is not None:
+                    r = matches(fwd, me.id, a.match)
+                    if a.debug or r is not None:
+                        print(f"  #{mid}: {'РАССЫЛКА' if r is not None else 'другое'}: "
+                              f"{(fwd.text or fwd.caption or '')[:70]!r}")
+                    if r is not None:
+                        found.append((mid, r))
+                if n % 500 == 0:
+                    print(f"…проверено {n} номеров, найдено {len(found)}")
+                await asyncio.sleep(0.03)
+            print(f"В чате {a.user} сообщений с фразой: {len(found)}")
+            for mid, is_caption in found:
+                if not (a.go and (a.delete or a.edit)):
+                    continue
+                try:
+                    if a.delete:
+                        await call(bot.delete_message, a.user, mid)
+                    elif is_caption:
+                        await call(bot.edit_message_caption, chat_id=a.user, message_id=mid, caption=new_text)
+                    else:
+                        await call(bot.edit_message_text, text=new_text, chat_id=a.user, message_id=mid,
+                                   disable_web_page_preview=True)
+                    print(f"  #{mid}: готово")
+                except (TelegramBadRequest, TelegramForbiddenError) as e:
+                    print(f"  #{mid}: Telegram не дал — {getattr(e, 'message', e)}")
+            return
 
         # 2. опорная точка: рассылка в чате админа (или первых пользователей)
         anchor = None
@@ -174,9 +207,11 @@ async def main():
                         await call(bot.edit_message_text, text=new_text, chat_id=uid, message_id=mid,
                                    disable_web_page_preview=True)
                     done += 1
+                    if a.debug:
+                        print(f"  {uid}: #{mid} готово")
                 except (TelegramBadRequest, TelegramForbiddenError) as e:
                     errors += 1
-                    print(f"  {uid}: не получилось — {getattr(e, 'message', e)}")
+                    print(f"  {uid} (#{mid}): не получилось — {getattr(e, 'message', e)}")
                 await asyncio.sleep(0.05)
     finally:
         await bot.session.close()
