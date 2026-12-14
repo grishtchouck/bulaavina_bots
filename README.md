@@ -29,7 +29,23 @@ bash /opt/bulaavina_bots/install.sh course-bot bot.bulaavina.ru 8080
 
 **3. Токен:** `nano /opt/bulaavina_bots/course-bot/.env` → `BOT_TOKEN`, `ADMIN_IDS` → `systemctl restart course-bot`.
 
-## Обновление после изменений в репозитории
+## Автообновление (включить один раз)
+
+```bash
+cd /opt/bulaavina_bots && git pull && bash install-autodeploy.sh
+```
+
+Дальше сервер раз в минуту сам смотрит `main` на GitHub: если у бота что-то изменилось (сценарий, код, картинки), он подтягивает изменения и перезапускает именно этого бота. Новые зависимости из `requirements.txt` ставятся сами.
+
+```bash
+journalctl -u bulaavina-deploy -f                 # что и когда обновлялось
+bash /opt/bulaavina_bots/deploy.sh                # обновиться прямо сейчас
+systemctl disable --now bulaavina-deploy.timer    # выключить автообновление
+```
+
+Не правьте файлы из репозитория руками на сервере: автообновление в этом случае остановится с ошибкой в логе (`.env` и базы это не касается, они не в git).
+
+## Обновление вручную (если автообновление выключено)
 
 ```bash
 cd /opt/bulaavina_bots && git pull
